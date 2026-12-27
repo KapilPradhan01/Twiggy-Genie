@@ -81,167 +81,7 @@ async function apiRequest(endpoint, token, options = {}) {
   return data;
 }
 
-async function getEvaluationToken() {
-  const storageKey = "twiggy_genie_token";
-  const savedToken = localStorage.getItem(storageKey);
-
-  // Reuse the same evaluation identity across refreshes while its JWT is valid.
-  if (savedToken) {
-    try {
-      const payload = JSON.parse(atob(savedToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
-      if (!payload.exp || payload.exp * 1000 > Date.now() + 30_000) {
-        return savedToken;
-      }
-    } catch {
-      // A malformed token is discarded and a fresh one is requested below.
-    }
-    localStorage.removeItem(storageKey);
-  }
-
-  const response = await fetch(`${API_BASE_URL}/api/eval/token`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      diet: "veg",
-      allergens: [],
-      city: "Bengaluru",
-      budget: 1000,
-      address: "Bengaluru, India",
-      latitude: 12.9716,
-      longitude: 77.5946,
-    }),
-  });
-
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.detail || "Could not authenticate");
-  if (!data.token) throw new Error("Authentication response did not include a token");
-
-  localStorage.setItem(storageKey, data.token);
-  return data.token;
-}
-
-
-function AuthScreen({ onAuthenticated }) {
-  const [mode, setMode] = useState("login");
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [city, setCity] = useState("Bengaluru");
-  const [diet, setDiet] = useState("veg");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  async function submit(event) {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      const endpoint = mode === "login" ? "/api/auth/login" : "/api/auth/register";
-      const payload = mode === "login"
-        ? { email, password }
-        : {
-            name, email, password, city, diet, allergens: [],
-            budget: 1000, address: `${city}, India`,
-            latitude: 12.9716, longitude: 77.5946
-          };
-      const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.detail || "Authentication failed");
-      if (!data.token) throw new Error("The server did not return an authentication token");
-      localStorage.setItem("twiggy_genie_token", data.token);
-      onAuthenticated(data.token, data.user);
-    } catch (err) {
-      setError(err.message || "Something went wrong. Please try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="app-shell" style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, background: "#f6f8f4" }}>
-      <form onSubmit={submit} style={{ width: "min(430px, 100%)", background: "#fff", padding: 32, borderRadius: 22, boxShadow: "0 18px 55px rgba(20,50,30,.10)", boxSizing: "border-box" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, color: "#205c37", fontSize: 23, fontWeight: 800, marginBottom: 22 }}>
-          <Leaf size={26}/> twiggy<span style={{ color: "#8ca895", marginLeft: -10 }}>genie</span>
-        </div>
-        <span style={{ color: "#6b806f", fontSize: 11, fontWeight: 800, letterSpacing: 1.5 }}>{mode === "login" ? "WELCOME BACK" : "JOIN TWIGGY GENIE"}</span>
-        <h2 style={{ color: "#173b29", margin: "7px 0 8px" }}>{mode === "login" ? "Log in to your account" : "Create your account"}</h2>
-        <p style={{ color: "#78847b", fontSize: 14, margin: "0 0 22px" }}>Your favourite meals are just a few clicks away.</p>
-        {mode === "signup" && <>
-          <label style={authLabel}>Full name</label>
-          <input style={authInput} value={name} onChange={e => setName(e.target.value)} required minLength={2} placeholder="Your name"/>
-          <label style={authLabel}>City</label>
-          <input style={authInput} value={city} onChange={e => setCity(e.target.value)} required minLength={2} placeholder="Your city"/>
-          <label style={authLabel}>Food preference</label>
-          <select style={authInput} value={diet} onChange={e => setDiet(e.target.value)}>
-            <option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option><option value="nonveg">Non-vegetarian</option>
-          </select>
-        </>}
-        <label style={authLabel}>Email</label>
-        <input style={authInput} type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} required placeholder="you@example.com"/>
-        <label style={authLabel}>Password</label>
-        <input style={authInput} type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} value={password} onChange={e => setPassword(e.target.value)} required minLength={mode === "signup" ? 8 : 1} placeholder={mode === "signup" ? "At least 8 characters" : "Your password"}/>
-        {error && <p style={{ color: "#b42318", background: "#fff1f0", padding: 10, borderRadius: 8, fontSize: 13 }}>{error}</p>}
-        <button type="submit" disabled={busy} style={{ width: "100%", border: 0, borderRadius: 10, padding: 14, marginTop: 12, background: "#205c37", color: "#fff", fontWeight: 700, cursor: "pointer" }}>{busy ? "Please wait..." : mode === "login" ? "Log in" : "Create account"}</button>
-        <p style={{ textAlign: "center", color: "#78847b", fontSize: 13, marginTop: 20 }}>
-          {mode === "login" ? "Don't have an account? " : "Already have an account? "}
-          <button type="button" onClick={() => { setMode(mode === "login" ? "signup" : "login"); setError(""); }} style={{ border: 0, background: "none", color: "#205c37", fontWeight: 700, cursor: "pointer" }}>{mode === "login" ? "Sign up" : "Log in"}</button>
-        </p>
-      </form>
-    </div>
-  );
-}
-const authLabel = { display: "block", color: "#344b39", fontSize: 13, fontWeight: 650, margin: "12px 0 6px" };
-const authInput = { width: "100%", boxSizing: "border-box", border: "1px solid #dce5dc", borderRadius: 9, padding: "12px 13px", fontSize: 14, outlineColor: "#47865b" };
-
-
-
-// Render Genie replies in a readable format. Supports Markdown-style bullets,
-// numbered lists, headings, and bold text. Long plain-text recommendations
-// are separated into bullet points automatically.
-function renderChatText(text, role) {
-  const raw = String(text || "").trim();
-  if (!raw) return null;
-
-  const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  const hasList = lines.some((line) => /^([-*•]|\d+[.)])\s+/.test(line));
-
-  let items = lines;
-  if (!hasList && role === "assistant") {
-    const sentences = raw.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [raw];
-    if (sentences.length >= 3) items = sentences.map((sentence) => sentence.trim());
-  }
-
-  const renderInline = (value) =>
-    value.split(/(\*\*[^*]+\*\*)/g).map((part, index) =>
-      part.startsWith("**") && part.endsWith("**")
-        ? <strong key={index}>{part.slice(2, -2)}</strong>
-        : part
-    );
-
-  const listItems = items
-    .map((line) => line.replace(/^([-*•]|\d+[.)])\s+/, "").trim())
-    .filter(Boolean);
-
-  if (hasList || (role === "assistant" && items.length >= 3)) {
-    return (
-      <ul className="genie-response-list">
-        {listItems.map((line, index) => (
-          <li key={index}>{renderInline(line)}</li>
-        ))}
-      </ul>
-    );
-  }
-
-  return <div className="genie-response-text">{lines.map((line, index) => (
-    <p key={index}>{renderInline(line)}</p>
-  ))}</div>;
-}
-
-function App() {
+function MainApp({ token, user, onLogout }) {
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState({ items: [], item_count: 0, total: 0 });
   const [cartLoading, setCartLoading] = useState(false);
@@ -251,7 +91,6 @@ function App() {
   const [chatOpen, setChatOpen] = useState(false);
   const [message, setMessage] = useState("");
   const [genieLoading, setGenieLoading] = useState(false);
-  const [genieError, setGenieError] = useState("");
   const [genieHistory, setGenieHistory] = useState([]);
   const [pendingConfirmationId, setPendingConfirmationId] = useState(null);
   const [messages, setMessages] = useState([
@@ -280,8 +119,6 @@ function App() {
   const [dishes, setDishes] = useState([]);
   const [selectedRestaurant, setSelectedRestaurant] = useState(null);
   const [showRestaurantMenu, setShowRestaurantMenu] = useState(false);
-  const [token, setToken] = useState("");
-  const [authUser, setAuthUser] = useState(null);
   const [loadingRestaurants, setLoadingRestaurants] = useState(true);
   const [loadingMenu, setLoadingMenu] = useState(false);
   const [apiError, setApiError] = useState("");
@@ -332,28 +169,26 @@ function App() {
     let cancelled = false;
 
     async function loadInitialData() {
+      if (!token) {
+        setLoadingRestaurants(false);
+        return;
+      }
       try {
         setLoadingRestaurants(true);
         setApiError("");
 
-        const jwt = localStorage.getItem("twiggy_genie_token");
-        if (!jwt) return;
-
-        const profile = await apiRequest("/api/users/me", jwt);
-        if (cancelled) return;
-        // Evaluation-only identities should use the normal login/signup screen.
-        if (!profile || profile.name === "Evaluation User" || profile.email?.endsWith("@twiggy.local")) {
-          localStorage.removeItem("twiggy_genie_token");
-          return;
-        }
-        setToken(jwt);
-        setAuthUser(profile);
+        if (!token) return;
 
         const [restaurantData, cartData] = await Promise.all([
-          apiRequest("/api/restaurants/search?city=Bengaluru&limit=20", jwt),
-          apiRequest("/api/cart", jwt),
+          apiRequest(
+            "/api/restaurants/search?city=Bengaluru&limit=20",
+            token
+          ),
+          apiRequest("/api/cart", token),
         ]);
+
         if (cancelled) return;
+
         setRestaurants(restaurantData.restaurants || []);
         setCart({
           ...cartData,
@@ -375,7 +210,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [token]);
 
   useEffect(() => {
     if (!selectedRestaurant || !token || !showRestaurantMenu) return;
@@ -405,7 +240,6 @@ function App() {
             700,
             520
           ),
-          veg: dish.veg_type === "veg",
         }));
 
         setDishes(formattedDishes);
@@ -467,8 +301,16 @@ function App() {
       setCartNotice(`${dish.name} added to your cart.`);
     } catch (error) {
       console.error("Add to cart error:", error);
-      setCartError(error.message);
       setCartNotice("");
+
+      if (/restaurant is closed/i.test(error.message || "")) {
+        setCartError("");
+        window.alert(
+          `Restaurant currently closed!\n\n${error.message}\n\nPlease try again during the restaurant's operating hours.`
+        );
+      } else {
+        setCartError(error.message || "Could not add this dish. Please try again.");
+      }
     } finally {
       setCartBusyDish("");
     }
@@ -649,7 +491,6 @@ function App() {
     setMessages((current) => [...current, { role: "user", text: clean }]);
     setMessage("");
     setGenieLoading(true);
-    setGenieError("");
 
     try {
       const payload = {
@@ -687,7 +528,6 @@ function App() {
       }
     } catch (error) {
       console.error("Genie chat error:", error);
-      setGenieError(error.message || "Genie could not respond. Please try again.");
       setMessages((current) => [
         ...current,
         { role: "assistant", text: `Sorry, I couldn't complete that request: ${error.message}` },
@@ -706,44 +546,6 @@ function App() {
     setShowCart(true);
     setCartError("");
     await refreshCart(token);
-  }
-
-  async function handleAuthenticated(jwt, user) {
-    setToken(jwt);
-    setAuthUser(user || null);
-    setLoadingRestaurants(true);
-    try {
-      const [restaurantData, cartData, profile] = await Promise.all([
-        apiRequest("/api/restaurants/search?city=Bengaluru&limit=20", jwt),
-        apiRequest("/api/cart", jwt),
-        user ? Promise.resolve(user) : apiRequest("/api/users/me", jwt),
-      ]);
-      setAuthUser(profile);
-      setRestaurants(restaurantData.restaurants || []);
-      setCart({ ...cartData, items: cartData.items || [], item_count: cartData.item_count ?? 0, total: cartData.total ?? 0 });
-    } catch (err) {
-      localStorage.removeItem("twiggy_genie_token");
-      setToken("");
-      setAuthUser(null);
-      setApiError(err.message);
-    } finally {
-      setLoadingRestaurants(false);
-    }
-  }
-
-  function logout() {
-    localStorage.removeItem("twiggy_genie_token");
-    setToken("");
-    setAuthUser(null);
-    setRestaurants([]);
-    setDishes([]);
-    setCart({ items: [], item_count: 0, total: 0 });
-    setMessages([{ role: "assistant", text: "Hey there! 👋 I'm Genie, your personal food assistant. Tell me what you're craving!" }]);
-    setGenieHistory([]);
-  }
-
-  if (!token || !authUser) {
-    return <AuthScreen onAuthenticated={handleAuthenticated} />;
   }
 
   return (
@@ -792,8 +594,17 @@ function App() {
             <span>My cart</span>
             {cartCount > 0 && <b>{cartCount}</b>}
           </button>
-          <button className="icon-button" onClick={logout} title={`Log out ${authUser?.name || ""}`} aria-label="Log out" style={{ width: "auto", padding: "0 10px", fontSize: 13 }}>Log out</button>
-          <div className="avatar" title={authUser?.email || ""}>{(authUser?.name || "U").charAt(0).toUpperCase()}</div>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onLogout}
+            title="Log out"
+            aria-label="Log out"
+            style={{ width: "auto", padding: "0 12px", fontSize: 13, fontWeight: 600 }}
+          >
+            Logout
+          </button>
+          <div className="avatar">{(user?.name || user?.email || "U").charAt(0).toUpperCase()}</div>
         </div>
       </header>
 
@@ -857,15 +668,16 @@ function App() {
                       style={{ cursor: "pointer" }}
                     >
                       <div className="restaurant-image">
-                        <img
-                          src={foodImageUrl(
-                            `${restaurant.cuisine} restaurant ${restaurant.name}`,
-                            restaurant.id,
-                            900,
-                            650
-                          )}
-                          alt={restaurant.name}
-                        />
+                      <img
+                        src={foodImageUrl(
+                          `${restaurant.cuisine} restaurant ${restaurant.name}`,
+                          restaurant.id,
+                          900,
+                          650
+                        )}
+                        alt={restaurant.name}
+                        loading="lazy"
+                      />
                         <span className="restaurant-tag">
                           {restaurant.is_open ? "Open now" : "Closed"}
                         </span>
@@ -1029,7 +841,7 @@ function App() {
             {messages.map((item, index) => (
               <div className={`chat-message ${item.role}`} key={index}>
                 {item.role === "assistant" && <div className="mini-genie"><Sparkles size={14} /></div>}
-                {renderChatText(item.text, item.role)}
+                <p>{item.text}</p>
                 {item.orderPreview && (
                   <div style={{ margin: "10px 0 4px", padding: 13, border: "1px solid #dce9df", borderRadius: 12, background: "#f7fbf7", color: "#244b34", width: "100%", boxSizing: "border-box" }}>
                     <strong>Order preview</strong>
@@ -1067,7 +879,6 @@ function App() {
             ))}
             {genieLoading && <div className="chat-message assistant"><div className="mini-genie"><Sparkles size={14} /></div><p>Genie is thinking...</p></div>}
           </div>
-          {genieError && <p className="error-message" style={{ margin: "0 16px 8px" }}>{genieError}</p>}
           <div className="chat-suggestions">
             {["Suggest something healthy", "Under ₹200", "I'm craving biryani"].map((suggestion) => (
               <button key={suggestion} onClick={() => sendMessage(suggestion)} disabled={genieLoading}>{suggestion}</button>
@@ -1325,6 +1136,182 @@ function App() {
       )}
     </div>
   );
+
+}
+
+function AuthScreen({ onAuthenticated }) {
+  const [mode, setMode] = useState("login");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [city, setCity] = useState("Bengaluru");
+  const [diet, setDiet] = useState("veg");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    const isSignup = mode === "signup";
+    const endpoint = isSignup ? "/api/auth/register" : "/api/auth/login";
+    const body = isSignup
+      ? { name: name.trim(), email: email.trim(), password, city, diet, allergens: [] }
+      : { email: email.trim(), password };
+
+    try {
+      const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = typeof data.detail === "string"
+          ? data.detail
+          : Array.isArray(data.detail)
+            ? data.detail.map((item) => item.msg).join(", ")
+            : data.message;
+        throw new Error(detail || `Authentication failed (${response.status})`);
+      }
+      if (!data.token) throw new Error("The server response did not include an authentication token.");
+
+      localStorage.setItem("twiggy_genie_token", data.token);
+      let profile = data.user || null;
+      if (!profile) {
+        try {
+          profile = await apiRequest("/api/users/me", data.token);
+        } catch {
+          profile = { name: name.trim() || email.split("@")[0], email };
+        }
+      }
+      onAuthenticated(data.token, profile);
+    } catch (err) {
+      setError(err.message || "Something went wrong. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const fieldStyle = {
+    width: "100%", boxSizing: "border-box", padding: "13px 14px",
+    border: "1px solid #dce6dd", borderRadius: 11, fontSize: 14,
+    outlineColor: "#43875a", background: "#fff",
+  };
+  const labelStyle = {
+    display: "block", marginBottom: 7, color: "#425348",
+    fontSize: 13, fontWeight: 600,
+  };
+
+  return (
+    <main style={{
+      minHeight: "100vh", display: "grid", placeItems: "center",
+      padding: 24, boxSizing: "border-box",
+      background: "linear-gradient(135deg, #f2f7f0 0%, #fbfaf5 55%, #edf5ed 100%)",
+    }}>
+      <section style={{
+        width: "min(440px, 100%)", background: "#fff",
+        border: "1px solid #e5ece5", borderRadius: 24,
+        padding: "clamp(24px, 5vw, 38px)", boxSizing: "border-box",
+        boxShadow: "0 22px 70px rgba(31, 65, 43, .10)",
+      }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 28, color: "#173b29", fontSize: 23, fontWeight: 800 }}>
+          <span style={{ display: "grid", placeItems: "center", width: 42, height: 42, borderRadius: 14, background: "#e8f3e9", color: "#34734a" }}>
+            <Leaf size={23} />
+          </span>
+          <span>twiggy<span style={{ color: "#75a27e", fontWeight: 500 }}>genie</span></span>
+        </div>
+        <span className="section-kicker">{mode === "login" ? "WELCOME BACK" : "JOIN THE TABLE"}</span>
+        <h1 style={{ margin: "7px 0 8px", color: "#173b29", fontSize: 30 }}>
+          {mode === "login" ? "Good to see you." : "Create your account."}
+        </h1>
+        <p style={{ margin: "0 0 24px", color: "#718076", lineHeight: 1.6, fontSize: 14 }}>
+          {mode === "login" ? "Log in to discover meals picked just for you." : "Sign up to save your preferences and start ordering."}
+        </p>
+        <form onSubmit={submit} style={{ display: "grid", gap: 15 }}>
+          {mode === "signup" && <>
+            <label><span style={labelStyle}>Full name</span>
+              <input style={fieldStyle} value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" required />
+            </label>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+              <label><span style={labelStyle}>City</span>
+                <input style={fieldStyle} value={city} onChange={(e) => setCity(e.target.value)} required />
+              </label>
+              <label><span style={labelStyle}>Diet</span>
+                <select style={fieldStyle} value={diet} onChange={(e) => setDiet(e.target.value)}>
+                  <option value="veg">Vegetarian</option>
+                  <option value="non_veg">Non-vegetarian</option>
+                  <option value="vegan">Vegan</option>
+                </select>
+              </label>
+            </div>
+          </>}
+          <label><span style={labelStyle}>Email address</span>
+            <input style={fieldStyle} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" required />
+          </label>
+          <label><span style={labelStyle}>Password</span>
+            <input style={fieldStyle} type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={6} required />
+          </label>
+          {error && <p role="alert" className="error-message" style={{ margin: 0 }}>{error}</p>}
+          <button type="submit" className="checkout-button" disabled={busy} style={{ marginTop: 4, minHeight: 48 }}>
+            {busy ? "Please wait..." : mode === "login" ? "Log in" : "Create account"}
+            <ArrowRight size={17} />
+          </button>
+        </form>
+        <p style={{ textAlign: "center", margin: "22px 0 0", color: "#718076", fontSize: 14 }}>
+          {mode === "login" ? "New to Twiggy Genie?" : "Already have an account?"}{" "}
+          <button type="button"
+            onClick={() => { setMode(mode === "login" ? "signup" : "login"); setError(""); }}
+            style={{ border: 0, padding: 0, background: "none", color: "#34734a", fontWeight: 700, cursor: "pointer" }}>
+            {mode === "login" ? "Create an account" : "Log in"}
+          </button>
+        </p>
+      </section>
+    </main>
+  );
+}
+
+function App() {
+  const [session, setSession] = useState(null);
+  const [checkingSession, setCheckingSession] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function restoreSession() {
+      const savedToken = localStorage.getItem("twiggy_genie_token");
+      if (!savedToken) {
+        if (!cancelled) setCheckingSession(false);
+        return;
+      }
+      try {
+        const profile = await apiRequest("/api/users/me", savedToken);
+        if (!cancelled) setSession({ token: savedToken, user: profile });
+      } catch {
+        localStorage.removeItem("twiggy_genie_token");
+      } finally {
+        if (!cancelled) setCheckingSession(false);
+      }
+    }
+    restoreSession();
+    return () => { cancelled = true; };
+  }, []);
+
+  function handleAuthenticated(token, user) {
+    setSession({ token, user });
+  }
+
+  function logout() {
+    localStorage.removeItem("twiggy_genie_token");
+    setSession(null);
+  }
+
+  if (checkingSession) {
+    return <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", color: "#55705d" }}>Loading Twiggy Genie...</div>;
+  }
+  if (!session) return <AuthScreen onAuthenticated={handleAuthenticated} />;
+
+  return <MainApp key={session.token} token={session.token} user={session.user} onLogout={logout} />;
 }
 
 export default App;
