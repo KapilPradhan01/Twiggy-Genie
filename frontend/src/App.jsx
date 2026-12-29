@@ -81,6 +81,104 @@ async function apiRequest(endpoint, token, options = {}) {
   return data;
 }
 
+
+// Render Genie replies with lightweight Markdown formatting. This is deliberately
+// limited to message content; chat actions, API calls, and the surrounding UI stay unchanged.
+function formatGenieInline(text, keyPrefix) {
+  const parts = String(text).split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, index) => {
+    if (part.startsWith("**") && part.endsWith("**")) {
+      return <strong key={`${keyPrefix}-${index}`}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith("`") && part.endsWith("`")) {
+      return <code key={`${keyPrefix}-${index}`} className="genie-inline-code">{part.slice(1, -1)}</code>;
+    }
+    return part;
+  });
+}
+
+function GenieMessageText({ text }) {
+  const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+  const blocks = [];
+  let paragraph = [];
+  let list = [];
+  let listType = "ul";
+
+  const flushParagraph = () => {
+    if (paragraph.length) {
+      blocks.push({ type: "p", lines: paragraph });
+      paragraph = [];
+    }
+  };
+  const flushList = () => {
+    if (list.length) {
+      blocks.push({ type: listType, lines: list });
+      list = [];
+    }
+  };
+
+  lines.forEach((rawLine) => {
+    const line = rawLine.trim();
+    if (!line) {
+      flushParagraph();
+      flushList();
+      return;
+    }
+    const heading = line.match(/^(#{1,3})\s+(.+)$/);
+    if (heading) {
+      flushParagraph();
+      flushList();
+      blocks.push({ type: `h${heading[1].length}`, lines: [heading[2]] });
+      return;
+    }
+    const bullet = line.match(/^(?:[-*•])\s+(.+)$/);
+    const numbered = line.match(/^\d+[.)]\s+(.+)$/);
+    if (bullet || numbered) {
+      flushParagraph();
+      const nextType = numbered ? "ol" : "ul";
+      if (list.length && listType !== nextType) flushList();
+      listType = nextType;
+      list.push((bullet || numbered)[1]);
+      return;
+    }
+    flushList();
+    paragraph.push(line);
+  });
+  flushParagraph();
+  flushList();
+
+  return (
+    <div className="genie-formatted-text" style={{ fontSize: 13, lineHeight: 1.55, overflowWrap: "anywhere" }}>
+      {blocks.map((block, index) => {
+        if (block.type === "ul" || block.type === "ol") {
+          const ListTag = block.type;
+          return (
+            <ListTag key={index} style={{ margin: "5px 0 9px", paddingLeft: 20 }}>
+              {block.lines.map((line, lineIndex) => (
+                <li key={lineIndex} style={{ margin: "3px 0", paddingLeft: 2 }}>{formatGenieInline(line, `${index}-${lineIndex}`)}</li>
+              ))}
+            </ListTag>
+          );
+        }
+        const Tag = block.type;
+        const blockStyle = block.type.startsWith("h")
+          ? { margin: "10px 0 5px", fontSize: 14, lineHeight: 1.35, fontWeight: 700, color: "#244b34" }
+          : { margin: "0 0 8px", fontSize: 13, lineHeight: 1.55 };
+        return (
+          <Tag key={index} style={blockStyle}>
+            {block.lines.map((line, lineIndex) => (
+              <span key={lineIndex}>
+                {lineIndex > 0 && <br />}
+                {formatGenieInline(line, `${index}-${lineIndex}`)}
+              </span>
+            ))}
+          </Tag>
+        );
+      })}
+    </div>
+  );
+}
+
 function MainApp({ token, user, onLogout }) {
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState({ items: [], item_count: 0, total: 0 });
@@ -841,7 +939,7 @@ function MainApp({ token, user, onLogout }) {
             {messages.map((item, index) => (
               <div className={`chat-message ${item.role}`} key={index}>
                 {item.role === "assistant" && <div className="mini-genie"><Sparkles size={14} /></div>}
-                <p>{item.text}</p>
+                <GenieMessageText text={item.text} />
                 {item.orderPreview && (
                   <div style={{ margin: "10px 0 4px", padding: 13, border: "1px solid #dce9df", borderRadius: 12, background: "#f7fbf7", color: "#244b34", width: "100%", boxSizing: "border-box" }}>
                     <strong>Order preview</strong>
