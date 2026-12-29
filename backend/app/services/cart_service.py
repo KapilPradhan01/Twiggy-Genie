@@ -1,6 +1,7 @@
 
 from datetime import datetime, timezone
 from fastapi import HTTPException
+
 from app.database import get_database
 from app.services.restaurant_service import validate_restaurant_availability
 
@@ -21,7 +22,10 @@ def validate_dish_for_user(dish, user):
         raise HTTPException(400, "Invalid dietary preference")
 
     if dish.get("veg_type") not in allowed_types:
-        raise HTTPException(400, "Dish does not match your dietary preference")
+        raise HTTPException(
+            400,
+            "Dish does not match your dietary preference"
+        )
 
     if diet == "jain" and not dish.get("jain_friendly", False):
         raise HTTPException(400, "This dish is not Jain-friendly")
@@ -45,23 +49,34 @@ def validate_dish_for_user(dish, user):
         )
 
 
-def get_cart_response(cart):
+def get_cart_response(cart, user=None):
     if not cart:
-        return {
-            "items": [],
-            "item_count": 0,
-            "total": 0
-        }
+        total = 0
+        items = []
+    else:
+        items = cart.get("items", [])
+        total = sum(
+            item["price"] * item["quantity"]
+            for item in items
+        )
 
-    items = cart.get("items", [])
+    budget = user.get("budget") if user else None
 
     return {
-        "restaurant_id": cart.get("restaurant_id"),
-        "restaurant_name": cart.get("restaurant_name"),
+        "restaurant_id": cart.get("restaurant_id") if cart else None,
+        "restaurant_name": cart.get("restaurant_name") if cart else None,
         "items": items,
         "item_count": sum(item["quantity"] for item in items),
-        "total": sum(item["price"] * item["quantity"] for item in items),
-        "updated_at": cart.get("updated_at")
+        "total": total,
+        "budget": budget,
+        "budget_exceeded": (
+            budget is not None and total > budget
+        ),
+        "remaining_budget": (
+            max(0, budget - total)
+            if budget is not None else None
+        ),
+        "updated_at": cart.get("updated_at") if cart else None
     }
 
 
@@ -73,7 +88,7 @@ def get_user_cart(user):
         {"_id": 0}
     )
 
-    return get_cart_response(cart)
+    return get_cart_response(cart, user)
 
 
 def add_to_cart(user, dish_id: str, quantity: int):
@@ -115,7 +130,15 @@ def add_to_cart(user, dish_id: str, quantity: int):
     )
 
     if existing_item:
-        existing_item["quantity"] += quantity
+        new_quantity = existing_item["quantity"] + quantity
+
+        if new_quantity > 20:
+            raise HTTPException(
+                400,
+                "Maximum quantity of 20 per dish allowed"
+            )
+
+        existing_item["quantity"] = new_quantity
         existing_item["price"] = dish["price"]
     else:
         items.append({
@@ -124,16 +147,6 @@ def add_to_cart(user, dish_id: str, quantity: int):
             "price": dish["price"],
             "quantity": quantity
         })
-
-    total = sum(item["price"] * item["quantity"] for item in items)
-
-    budget = user.get("budget")
-
-    if budget is not None and total > budget:
-        raise HTTPException(
-            400,
-            f"Cart total ₹{total} exceeds your budget of ₹{budget}"
-        )
 
     updated_cart = {
         "user_id": user["_id"],
@@ -149,7 +162,7 @@ def add_to_cart(user, dish_id: str, quantity: int):
         upsert=True
     )
 
-    return get_cart_response(updated_cart)
+    return get_cart_response(updated_cart, user)
 
 
 def update_cart_item(user, dish_id: str, quantity: int):
@@ -183,15 +196,6 @@ def update_cart_item(user, dish_id: str, quantity: int):
     item["price"] = dish["price"]
     item["quantity"] = quantity
 
-    total = sum(i["price"] * i["quantity"] for i in items)
-    budget = user.get("budget")
-
-    if budget is not None and total > budget:
-        raise HTTPException(
-            400,
-            f"Cart total ₹{total} exceeds your budget of ₹{budget}"
-        )
-
     db.carts.update_one(
         {"user_id": user["_id"]},
         {
@@ -205,7 +209,7 @@ def update_cart_item(user, dish_id: str, quantity: int):
     return get_cart_response({
         **cart,
         "items": items
-    })
+    }, user)
 
 
 def remove_cart_item(user, dish_id: str):
@@ -226,7 +230,7 @@ def remove_cart_item(user, dish_id: str):
 
     if not items:
         db.carts.delete_one({"user_id": user["_id"]})
-        return get_cart_response(None)
+        return get_cart_response(None, user)
 
     db.carts.update_one(
         {"user_id": user["_id"]},
@@ -241,19 +245,14 @@ def remove_cart_item(user, dish_id: str):
     return get_cart_response({
         **cart,
         "items": items
-    })
+    }, user)
+
 
 def clear_cart(user):
     db = get_database()
 
-    result = db.carts.delete_one({
+    db.carts.delete_one({
         "user_id": user["_id"]
     })
 
-    return {
-        "success": True,
-        "message": "Your cart has been cleared.",
-        "items": [],
-        "item_count": 0,
-        "total": 0
-    }
+    return get_cart_response(None, user)
